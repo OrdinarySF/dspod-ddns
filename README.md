@@ -1,74 +1,124 @@
-# DNSPod 动态DNS Windows服务
+# DNSPod DDNS 客户端
 
-这是一个自动更新DNSPod DNS记录的Windows服务程序，每10分钟检查一次公网IP地址并更新到指定域名的A记录。
+一个用于自动更新 DNSPod DNS 记录的动态 DNS (DDNS) 客户端，支持 Windows 和 Linux 系统服务模式。
 
 ## 功能特性
 
-- 🔄 自动获取当前公网IP地址
-- 🌐 使用腾讯云DNSPod API更新DNS记录
-- 🕐 每10分钟自动执行一次更新
-- 🛠️ 支持Windows服务模式运行
-- 📝 详细的日志记录
-- ⚡ 智能判断：仅在IP发生变化时更新记录
+- 🔄 自动获取公网 IP 地址
+- 📡 更新 DNSPod DNS A 记录
+- ⏱️ 定时执行（每10分钟）
+- 🖥️ 支持 Windows 服务
+- 🐧 支持 Linux systemd 服务
+- 🚀 轻量级，无额外依赖
 
-## 环境要求
+## 环境变量配置
 
-- Windows 7/8/10/11 或 Windows Server
-- Go 1.20+ （开发环境）
-- 腾讯云账号及DNSPod API密钥
+| 变量名 | 说明 | 默认值 |
+|--------|------|--------|
+| TENCENTCLOUD_SECRET_ID | 腾讯云 SecretId | 必填 |
+| TENCENTCLOUD_SECRET_KEY | 腾讯云 SecretKey | 必填 |
+| DOMAIN | 主域名（如 example.com） | 必填 |
+| SUBDOMAIN | 子域名记录（如 www） | align |
+| RECORD_LINE | 记录线路 | 默认 |
+| TTL | TTL 秒数 | 600 |
 
 ## 编译
 
+### Windows
 ```bash
-# 获取依赖包
-go mod tidy
-
-# 编译为Windows可执行文件
 go build -ldflags "-s -w" -o ddns.exe
 ```
 
-## 配置环境变量
+### Linux
+```bash
+go build -ldflags "-s -w" -o dnspod-ddns
+```
 
-在Windows系统中设置以下环境变量：
+## 使用方法
 
-### 必需的环境变量
+### Windows 服务模式
 
-- `TENCENTCLOUD_SECRET_ID`: 腾讯云账号SecretId
-- `TENCENTCLOUD_SECRET_KEY`: 腾讯云账号SecretKey  
-- `DOMAIN`: 需要更新的主域名，如 "example.com"
+```powershell
+# 安装服务
+.\ddns.exe install
 
-### 可选的环境变量
+# 启动服务
+.\ddns.exe start
 
-- `SUBDOMAIN`: 主机记录，默认为 "align"（可设置为 "@", "www" 等）
-- `RECORD_LINE`: 记录线路，默认为 "默认"
-- `TTL`: TTL秒数，默认为 600
+# 停止服务
+.\ddns.exe stop
 
-### 设置环境变量的方法
+# 卸载服务
+.\ddns.exe remove
+
+# 调试模式运行
+.\ddns.exe debug
+
+# 直接运行（非服务模式）
+.\ddns.exe
+```
+
+### Linux systemd 服务模式
+
+```bash
+# 安装服务（需要 root 权限）
+sudo ./dnspod-ddns install
+
+# 编辑服务配置文件，设置环境变量
+sudo nano /etc/systemd/system/dnspod-ddns.service
+
+# 启动服务
+sudo ./dnspod-ddns start
+# 或
+sudo systemctl start dnspod-ddns
+
+# 停止服务
+sudo ./dnspod-ddns stop
+# 或
+sudo systemctl stop dnspod-ddns
+
+# 查看服务状态
+sudo systemctl status dnspod-ddns
+
+# 查看服务日志
+sudo journalctl -u dnspod-ddns -f
+
+# 卸载服务
+sudo ./dnspod-ddns remove
+
+# 直接运行（非服务模式）
+./dnspod-ddns
+```
+
+### Linux 服务配置
+
+安装服务后，需要编辑 `/etc/systemd/system/dnspod-ddns.service` 文件，填入您的腾讯云凭证：
+
+```ini
+[Service]
+# 环境变量 - 请修改为您的实际值
+Environment="TENCENTCLOUD_SECRET_ID=您的SecretId"
+Environment="TENCENTCLOUD_SECRET_KEY=您的SecretKey"
+Environment="DOMAIN=您的域名"
+Environment="SUBDOMAIN=子域名"
+Environment="RECORD_LINE=默认"
+Environment="TTL=600"
+```
+
+修改后重新加载服务配置：
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart dnspod-ddns
+```
+
+### Windows 环境变量配置
 
 #### 方法1：使用快速配置脚本（推荐）
 
-项目提供了两个快速配置脚本，可以自动设置所有需要的环境变量：
-
-**批处理脚本版本:**
 ```cmd
 # 右键点击 setup_env.bat，选择"以管理员身份运行"
 setup_env.bat
 ```
-
-**PowerShell脚本版本:**
-```powershell
-# 以管理员身份运行PowerShell，然后执行：
-.\setup_env.ps1
-
-# 或者可以通过参数直接设置：
-.\setup_env.ps1 -SecretId "你的SecretId" -SecretKey "你的SecretKey" -Domain "你的域名.com"
-```
-
-这些脚本会：
-- 自动检查管理员权限
-- 交互式引导用户输入配置信息
-- 一次性设置所有环境变量
-- 提供配置确认和错误处理
 
 #### 方法2：通过系统属性设置
 
@@ -80,135 +130,56 @@ setup_env.bat
 #### 方法3：通过命令行设置
 
 ```cmd
-# 以管理员身份运行CMD，然后执行：
+# 以管理员身份运行CMD
 setx TENCENTCLOUD_SECRET_ID "你的SecretId" /M
 setx TENCENTCLOUD_SECRET_KEY "你的SecretKey" /M
 setx DOMAIN "你的域名.com" /M
 setx SUBDOMAIN "align" /M
 ```
 
-## 使用方法
 
-### 调试模式（直接运行）
-
-```cmd
-# 直接运行程序，执行一次DNS更新
-ddns.exe
-
-# 或者使用调试模式运行服务
-ddns.exe debug
-```
-
-### Windows服务模式
-
-#### 1. 安装服务
-
-```cmd
-# 以管理员身份运行CMD
-ddns.exe install
-```
-
-#### 2. 启动服务
-
-```cmd
-ddns.exe start
-```
-
-#### 3. 停止服务
-
-```cmd
-ddns.exe stop
-```
-
-#### 4. 卸载服务
-
-```cmd
-ddns.exe remove
-```
-
-### 通过Windows服务管理器操作
-
-1. 按 `Win + R`，输入 `services.msc` 打开服务管理器
-2. 找到 "DNSPod Dynamic DNS Service" 服务
-3. 右键可以启动、停止、重启服务
-4. 双击可以查看服务详细信息和设置启动类型
-
-## 日志查看
-
-### 服务模式日志
-
-服务运行时的日志会记录在Windows事件查看器中：
-
-1. 按 `Win + R`，输入 `eventvwr.msc` 打开事件查看器
-2. 展开 "Windows日志" → "应用程序"
-3. 查找来源为程序名称的日志条目
-
-### 调试模式日志
-
-在调试模式下，日志会直接输出到控制台。
-
-## 服务自动启动设置
-
-安装服务后，如需开机自动启动：
-
-1. 打开服务管理器 (`services.msc`)
-2. 找到 "DNSPod Dynamic DNS Service"
-3. 右键 → "属性"
-4. 将"启动类型"设置为"自动"
-
-## 获取腾讯云API密钥
+## 获取腾讯云 API 密钥
 
 1. 登录 [腾讯云控制台](https://console.cloud.tencent.com/)
-2. 访问 [API密钥管理](https://console.cloud.tencent.com/cam/capi)
-3. 创建密钥或查看现有密钥
-4. 记录 SecretId 和 SecretKey
-
-## 故障排除
-
-### 常见错误
-
-1. **"获取外网 IP 失败"**
-   - 检查网络连接
-   - 可能是IP查询服务暂时不可用，程序会在下次定时执行时重试
-
-2. **"请设置必要的环境变量"**
-   - 确保已正确设置 `TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`、`DOMAIN` 环境变量
-   - 重启服务或重新运行程序
-
-3. **"API返回错误"**
-   - 检查API密钥是否正确
-   - 确认域名是否已添加到DNSPod中
-   - 检查API调用频率是否过高
-
-4. **服务无法启动**
-   - 以管理员身份运行
-   - 检查可执行文件路径是否正确
-   - 查看事件查看器中的错误信息
-
-### 测试连接
-
-```cmd
-# 先运行调试模式测试配置是否正确
-ddns.exe debug
-```
-
-## 更新频率
-
-程序默认每10分钟检查一次IP地址并更新DNS记录。只有当检测到IP地址发生变化时才会实际更新DNS记录，避免不必要的API调用。
+2. 进入 [访问密钥](https://console.cloud.tencent.com/cam/capi) 页面
+3. 创建密钥并记录 SecretId 和 SecretKey
 
 ## 注意事项
 
-- 请妥善保管腾讯云API密钥，避免泄露
-- 建议使用子账号API密钥，并仅授予DNSPod相关权限
-- 程序会智能判断IP是否变化，仅在必要时更新记录
-- 如果长时间未运行，建议先使用调试模式测试一次
+- Linux 服务默认以 `nobody` 用户运行，具有严格的安全限制
+- Windows 服务需要管理员权限安装
+- 建议将环境变量配置在服务文件中，而不是系统环境变量
+- 程序会每10分钟检查一次 IP 变化，如果 IP 未变化则不会更新 DNS 记录
 
-## 版本信息
+## 故障排查
 
-- 支持Go 1.20+
-- 兼容Windows 7及以上版本
-- 使用腾讯云DNSPod Go SDK
+### Linux
+```bash
+# 查看服务状态
+sudo systemctl status dnspod-ddns
 
-## 开源协议
+# 查看详细日志
+sudo journalctl -u dnspod-ddns -n 50
 
-本项目基于MIT协议开源。 
+# 测试环境变量配置
+export TENCENTCLOUD_SECRET_ID="your_id"
+export TENCENTCLOUD_SECRET_KEY="your_key"
+export DOMAIN="your_domain"
+./dnspod-ddns
+```
+
+### Windows
+```powershell
+# 查看Windows事件日志
+eventvwr.msc
+
+# 测试环境变量配置
+$env:TENCENTCLOUD_SECRET_ID="your_id"
+$env:TENCENTCLOUD_SECRET_KEY="your_key"
+$env:DOMAIN="your_domain"
+.\ddns.exe
+```
+
+## 许可证
+
+MIT License 

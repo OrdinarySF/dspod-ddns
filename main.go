@@ -14,17 +14,22 @@
 //   RECORD_LINE              —— 记录线路，缺省 "默认"
 //   TTL                      —— TTL 秒数，缺省 600
 // 编译：
-//   go mod init dnspod-ddns
-//   go get github.com/tencentcloud/tencentcloud-sdk-go
-//   go get golang.org/x/sys
-//   go build -ldflags "-s -w" -o ddns.exe
+//   Windows: go build -ldflags "-s -w" -o ddns.exe
+//   Linux:   go build -ldflags "-s -w" -o dnspod-ddns
 //
 // 使用方法：
-//   .\ddns.exe install   - 安装服务
-//   .\ddns.exe remove    - 卸载服务
-//   .\ddns.exe start     - 启动服务
-//   .\ddns.exe stop      - 停止服务
-//   .\ddns.exe           - 直接运行（非服务模式）
+//   Windows:
+//     .\ddns.exe install   - 安装服务
+//     .\ddns.exe remove    - 卸载服务
+//     .\ddns.exe start     - 启动服务
+//     .\ddns.exe stop      - 停止服务
+//     .\ddns.exe           - 直接运行（非服务模式）
+//   Linux:
+//     sudo ./dnspod-ddns install   - 安装服务
+//     sudo ./dnspod-ddns remove    - 卸载服务
+//     sudo ./dnspod-ddns start     - 启动服务
+//     sudo ./dnspod-ddns stop      - 停止服务
+//     ./dnspod-ddns                - 直接运行（非服务模式）
 
 package main
 
@@ -44,9 +49,6 @@ import (
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/profile"
 	dnspod "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/dnspod/v20210323"
-	"golang.org/x/sys/windows/svc"
-	"golang.org/x/sys/windows/svc/debug"
-	"golang.org/x/sys/windows/svc/mgr"
 )
 
 var (
@@ -54,11 +56,6 @@ var (
 	displayName = "DNSPod Dynamic DNS Service"
 	serviceDesc = "定时更新DNSPod DNS记录到当前公网IP地址"
 )
-
-// ddnsService Windows服务结构体
-type ddnsService struct{}
-
-type aaService struct{}
 
 func main() {
 	// 配置日志格式
@@ -86,76 +83,18 @@ func main() {
 	}
 
 	// 检查是否在服务环境中运行
-	isWindowsService, err := svc.IsWindowsService()
+	isService, err := isWindowsService()
 	if err != nil {
 		log.Fatal("检查服务状态失败:", err)
 	}
 
-	if isWindowsService {
+	if isService {
 		runService(false)
 	} else {
 		// 非服务模式，执行一次DNS更新
 		log.Println("以调试模式运行...")
 		performDNSUpdate()
 	}
-}
-
-// runService 运行服务
-func runService(isDebug bool) {
-	var err error
-	if isDebug {
-		err = debug.Run(serviceName, &ddnsService{})
-	} else {
-		err = svc.Run(serviceName, &ddnsService{})
-	}
-	if err != nil {
-		log.Fatalf("服务运行失败: %v", err)
-	}
-}
-
-// Execute 实现服务接口，定时执行DNS更新
-func (s *ddnsService) Execute(args []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (ssec bool, errno uint32) {
-	const cmdsAccepted = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPauseAndContinue
-	changes <- svc.Status{State: svc.StartPending}
-
-	// 创建定时器，每10分钟执行一次
-	ticker := time.NewTicker(10 * time.Minute)
-	defer ticker.Stop()
-
-	changes <- svc.Status{State: svc.Running, Accepts: cmdsAccepted}
-	log.Println("DNSPod DDNS 服务已启动，将每10分钟更新一次DNS记录")
-
-	// 立即执行一次
-	go performDNSUpdate()
-
-loop:
-	for {
-		select {
-		case <-ticker.C:
-			// 定时执行DNS更新
-			go performDNSUpdate()
-		case c := <-r:
-			switch c.Cmd {
-			case svc.Interrogate:
-				changes <- c.CurrentStatus
-			case svc.Stop, svc.Shutdown:
-				log.Println("收到停止信号，正在关闭服务...")
-				break loop
-			case svc.Pause:
-				changes <- svc.Status{State: svc.Paused, Accepts: cmdsAccepted}
-				log.Println("服务已暂停")
-			case svc.Continue:
-				changes <- svc.Status{State: svc.Running, Accepts: cmdsAccepted}
-				log.Println("服务已恢复")
-			default:
-				log.Printf("接收到未知的服务控制请求: %d", c.Cmd)
-			}
-		}
-	}
-
-	changes <- svc.Status{State: svc.StopPending}
-	log.Println("DNSPod DDNS 服务已停止")
-	return
 }
 
 // performDNSUpdate 执行DNS更新逻辑
@@ -206,115 +145,6 @@ func performDNSUpdate() {
 	}
 
 	log.Println("DNS 记录同步完成 ✅")
-}
-
-// installService 安装Windows服务
-func installService() {
-	m, err := mgr.Connect()
-	if err != nil {
-		log.Fatal("连接到服务管理器失败:", err)
-	}
-	defer m.Disconnect()
-
-	exepath, err := os.Executable()
-	if err != nil {
-		log.Fatal("获取可执行文件路径失败:", err)
-	}
-
-	s, err := m.OpenService(serviceName)
-	if err == nil {
-		s.Close()
-		log.Fatal("服务已存在")
-	}
-
-	s, err = m.CreateService(serviceName, exepath, mgr.Config{
-		DisplayName: displayName,
-		Description: serviceDesc,
-	})
-	if err != nil {
-		log.Fatal("创建服务失败:", err)
-	}
-	defer s.Close()
-
-	log.Printf("服务 %s 安装成功", serviceName)
-}
-
-// removeService 卸载Windows服务
-func removeService() {
-	m, err := mgr.Connect()
-	if err != nil {
-		log.Fatal("连接到服务管理器失败:", err)
-	}
-	defer m.Disconnect()
-
-	s, err := m.OpenService(serviceName)
-	if err != nil {
-		log.Fatal("打开服务失败:", err)
-	}
-	defer s.Close()
-
-	err = s.Delete()
-	if err != nil {
-		log.Fatal("删除服务失败:", err)
-	}
-
-	log.Printf("服务 %s 卸载成功", serviceName)
-}
-
-// startService 启动Windows服务
-func startService() {
-	m, err := mgr.Connect()
-	if err != nil {
-		log.Fatal("连接到服务管理器失败:", err)
-	}
-	defer m.Disconnect()
-
-	s, err := m.OpenService(serviceName)
-	if err != nil {
-		log.Fatal("打开服务失败:", err)
-	}
-	defer s.Close()
-
-	err = s.Start()
-	if err != nil {
-		log.Fatal("启动服务失败:", err)
-	}
-
-	log.Printf("服务 %s 启动成功", serviceName)
-}
-
-// stopService 停止Windows服务
-func stopService() {
-	m, err := mgr.Connect()
-	if err != nil {
-		log.Fatal("连接到服务管理器失败:", err)
-	}
-	defer m.Disconnect()
-
-	s, err := m.OpenService(serviceName)
-	if err != nil {
-		log.Fatal("打开服务失败:", err)
-	}
-	defer s.Close()
-
-	status, err := s.Control(svc.Stop)
-	if err != nil {
-		log.Fatal("停止服务失败:", err)
-	}
-
-	timeout := time.Now().Add(10 * time.Second)
-	for status.State != svc.Stopped {
-		if timeout.Before(time.Now()) {
-			log.Fatal("服务停止超时")
-		}
-		time.Sleep(300 * time.Millisecond)
-		status, err = s.Query()
-		if err != nil {
-			log.Fatal("查询服务状态失败:", err)
-		}
-	}
-
-	log.Printf("服务 %s 停止成功", serviceName)
 }
 
 // getEnvWithDefault 获取环境变量，如果不存在则返回默认值
