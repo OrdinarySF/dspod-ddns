@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -60,13 +61,8 @@ RestartSec=30
 User=nobody
 Group=nogroup
 
-# 环境变量 - 请修改为您的实际值
-Environment="TENCENTCLOUD_SECRET_ID=%s"
-Environment="TENCENTCLOUD_SECRET_KEY=%s"
-Environment="DOMAIN=%s"
-Environment="SUBDOMAIN=%s"
-Environment="RECORD_LINE=%s"
-Environment="TTL=%s"
+# 环境变量配置文件
+EnvironmentFile=-/etc/dnspod-ddns/config
 
 # 安全设置
 NoNewPrivileges=true
@@ -76,13 +72,7 @@ ProtectHome=true
 
 [Install]
 WantedBy=multi-user.target
-`, targetPath,
-		os.Getenv("TENCENTCLOUD_SECRET_ID"),
-		os.Getenv("TENCENTCLOUD_SECRET_KEY"),
-		os.Getenv("DOMAIN"),
-		getEnvWithDefault("SUBDOMAIN", "align"),
-		getEnvWithDefault("RECORD_LINE", "默认"),
-		getEnvWithDefault("TTL", "600"))
+`, targetPath)
 
 	servicePath := "/etc/systemd/system/dnspod-ddns.service"
 	err = os.WriteFile(servicePath, []byte(serviceContent), 0644)
@@ -98,6 +88,30 @@ WantedBy=multi-user.target
 		log.Fatal("设置执行权限失败:", err)
 	}
 
+	// 创建配置目录
+	configDir := "/etc/dnspod-ddns"
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		log.Fatal("创建配置目录失败:", err)
+	}
+
+	// 创建配置文件模板
+	configContent := `# DNSPod DDNS 配置文件
+# 请填写您的实际值
+
+TENCENTCLOUD_SECRET_ID=your_secret_id_here
+TENCENTCLOUD_SECRET_KEY=your_secret_key_here
+DOMAIN=example.com
+SUBDOMAIN=align
+RECORD_LINE=默认
+TTL=600
+`
+	configPath := filepath.Join(configDir, "config")
+	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+		if err := os.WriteFile(configPath, []byte(configContent), 0600); err != nil {
+			log.Fatal("创建配置文件失败:", err)
+		}
+	}
+
 	if err := exec.Command("systemctl", "daemon-reload").Run(); err != nil {
 		log.Fatal("重新加载systemd配置失败:", err)
 	}
@@ -107,7 +121,7 @@ WantedBy=multi-user.target
 	}
 
 	log.Println("服务安装成功")
-	log.Println("请编辑 /etc/systemd/system/dnspod-ddns.service 设置您的环境变量")
+	log.Printf("请编辑 %s 设置您的环境变量", configPath)
 	log.Println("然后运行: systemctl start dnspod-ddns")
 }
 
