@@ -193,9 +193,18 @@ func fetchPublicIP() (string, error) {
 
 	// 定义多个 IP 查询服务及其对应的解析方法
 	sources := []struct {
-		url      string
-		patterns []string
+		url         string
+		patterns    []string
+		userAgent   string
+		isPlainText bool
 	}{
+		{
+			// u.sb 需要解析HTML页面
+			url:         "http://u.sb",
+			patterns:    []string{},
+			userAgent:   "curl/7.64.1",
+			isPlainText: true,
+		},
 		{
 			url: "https://tool.lu/ip/",
 			patterns: []string{
@@ -203,13 +212,15 @@ func fetchPublicIP() (string, error) {
 				`当前IP[：:]\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})`,
 				`IP[：:]\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})`,
 			},
+			userAgent:   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+			isPlainText: false,
 		},
 	}
 
 	// 尝试所有来源
 	var lastErr error
 	for _, source := range sources {
-		ip, err := tryGetIP(client, source.url, source.patterns)
+		ip, err := tryGetIP(client, source.url, source.patterns, source.userAgent, source.isPlainText)
 		if err == nil {
 			return ip, nil
 		}
@@ -221,14 +232,14 @@ func fetchPublicIP() (string, error) {
 }
 
 // tryGetIP 尝试从指定 URL 获取 IP
-func tryGetIP(client *http.Client, url string, patterns []string) (string, error) {
+func tryGetIP(client *http.Client, url string, patterns []string, userAgent string, isPlainText bool) (string, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return "", err
 	}
 
-	// 添加浏览器 User-Agent
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	// 使用指定的 User-Agent
+	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -248,6 +259,18 @@ func tryGetIP(client *http.Client, url string, patterns []string) (string, error
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
+	}
+
+	// 如果是纯文本响应，直接尝试解析
+	if isPlainText {
+		bodyStr := strings.TrimSpace(string(body))
+		// 移除可能的换行符
+		bodyStr = strings.Split(bodyStr, "\n")[0]
+		bodyStr = strings.Split(bodyStr, "\r")[0]
+		if isValidIPv4(bodyStr) {
+			return bodyStr, nil
+		}
+		return "", fmt.Errorf("纯文本响应中未找到有效的 IPv4 地址: %s", bodyStr)
 	}
 
 	// 尝试所有正则表达式
