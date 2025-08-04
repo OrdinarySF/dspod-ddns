@@ -57,6 +57,34 @@ var (
 	serviceDesc = "定时更新DNSPod DNS记录到当前公网IP地址"
 )
 
+// Config 存储应用程序配置
+type Config struct {
+	SecretID   string
+	SecretKey  string
+	Domain     string
+	SubDomain  string
+	RecordLine string
+	TTL        uint64
+}
+
+// loadConfig 从环境变量加载配置
+func loadConfig() (*Config, error) {
+	cfg := &Config{
+		SecretID:   os.Getenv("TENCENTCLOUD_SECRET_ID"),
+		SecretKey:  os.Getenv("TENCENTCLOUD_SECRET_KEY"),
+		Domain:     os.Getenv("DOMAIN"),
+		SubDomain:  getEnvWithDefault("SUBDOMAIN", "align"),
+		RecordLine: getEnvWithDefault("RECORD_LINE", "默认"),
+		TTL:        getEnvAsUint64("TTL", 600),
+	}
+
+	if cfg.SecretID == "" || cfg.SecretKey == "" || cfg.Domain == "" {
+		return nil, fmt.Errorf("必要的环境变量未设置: TENCENTCLOUD_SECRET_ID, TENCENTCLOUD_SECRET_KEY, DOMAIN")
+	}
+
+	return cfg, nil
+}
+
 func main() {
 	// 配置日志格式
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
@@ -115,31 +143,22 @@ func performDNSUpdate() {
 	}
 	log.Printf("当前外网 IP: %s", ip)
 
-	// 读取环境变量配置
-	secretID := os.Getenv("TENCENTCLOUD_SECRET_ID")
-	secretKey := os.Getenv("TENCENTCLOUD_SECRET_KEY")
-	domain := os.Getenv("DOMAIN")
-
-	// 验证必要的环境变量
-	if secretID == "" || secretKey == "" || domain == "" {
-		log.Println("错误: 请设置必要的环境变量: TENCENTCLOUD_SECRET_ID, TENCENTCLOUD_SECRET_KEY, DOMAIN")
+	// 加载配置
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Printf("配置加载失败: %v", err)
 		return
 	}
 
-	// 设置可选环境变量的默认值
-	subDomain := getEnvWithDefault("SUBDOMAIN", "align")
-	recordLine := getEnvWithDefault("RECORD_LINE", "默认")
-	ttl := getEnvAsUint64("TTL", 600)
-
 	// 初始化DNSPod客户端
-	client, err := createDNSPodClient(secretID, secretKey)
+	client, err := createDNSPodClient(cfg.SecretID, cfg.SecretKey)
 	if err != nil {
 		log.Printf("创建 DNSPod 客户端失败: %v", err)
 		return
 	}
 
 	// 更新DNS记录
-	if err := upsertRecord(context.Background(), client, domain, subDomain, recordLine, ip, ttl); err != nil {
+	if err := upsertRecord(context.Background(), client, cfg.Domain, cfg.SubDomain, cfg.RecordLine, ip, cfg.TTL); err != nil {
 		log.Printf("同步 DNS 记录失败: %v", err)
 		return
 	}
@@ -199,8 +218,14 @@ func fetchPublicIP() (string, error) {
 		isPlainText bool
 	}{
 		{
-			// u.sb 需要解析HTML页面
+			// u.sb 返回纯文本IP地址
 			url:         "http://u.sb",
+			patterns:    []string{},
+			userAgent:   "curl/7.64.1",
+			isPlainText: true,
+		},
+		{
+			url:         "https://ipinfo.io/ip",
 			patterns:    []string{},
 			userAgent:   "curl/7.64.1",
 			isPlainText: true,
@@ -217,15 +242,24 @@ func fetchPublicIP() (string, error) {
 		},
 	}
 
-	// 尝试所有来源
+	// 尝试所有来源，带重试机制
 	var lastErr error
-	for _, source := range sources {
-		ip, err := tryGetIP(client, source.url, source.patterns, source.userAgent, source.isPlainText)
-		if err == nil {
-			return ip, nil
+	maxRetries := 2
+
+	for retry := 0; retry < maxRetries; retry++ {
+		for _, source := range sources {
+			ip, err := tryGetIP(client, source.url, source.patterns, source.userAgent, source.isPlainText)
+			if err == nil {
+				return ip, nil
+			}
+			lastErr = err
+			log.Printf("从 %s 获取 IP 失败: %v", source.url, err)
 		}
-		lastErr = err
-		log.Printf("从 %s 获取 IP 失败: %v, 尝试下一个来源", source.url, err)
+
+		if retry < maxRetries-1 {
+			log.Printf("重试获取IP (尝试 %d/%d)...", retry+2, maxRetries)
+			time.Sleep(2 * time.Second)
+		}
 	}
 
 	return "", fmt.Errorf("所有 IP 获取来源均失败，最后错误: %v", lastErr)
